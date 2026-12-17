@@ -11,6 +11,9 @@ local angleSpeed = 2
 local blackHoleActive = false
 local currentMode = "Ring" -- "Ring" or "Cursor"
 
+-- Only control this folder
+local TARGET_FOLDER = Workspace:WaitForChild("Region_Mountainside"):WaitForChild("SlabRegen")
+
 -- Network ownership system
 if not getgenv().Network then
     getgenv().Network = {
@@ -25,8 +28,6 @@ if not getgenv().Network then
             and not table.find(Network.BaseParts, part) then
 
             table.insert(Network.BaseParts, part)
-
-            -- Make part almost massless + non-collidable so others can't touch it
             part.CustomPhysicalProperties = PhysicalProperties.new(0.01, 0, 0, 0, 0)
             part.CanCollide = false
             part.CanTouch = false
@@ -36,7 +37,6 @@ if not getgenv().Network then
 
     local function EnablePartControl()
         LocalPlayer.ReplicationFocus = Workspace
-
         RunService.Heartbeat:Connect(function()
             pcall(function()
                 sethiddenproperty(LocalPlayer, "SimulationRadius", math.huge)
@@ -44,7 +44,7 @@ if not getgenv().Network then
 
             for i = #Network.BaseParts, 1, -1 do
                 local part = Network.BaseParts[i]
-                if part and part:IsDescendantOf(Workspace) and not part.Anchored then
+                if part and part.Parent and not part.Anchored then
                     part.Velocity = Network.Velocity
                     part.RotVelocity = Vector3.zero
                 else
@@ -53,7 +53,6 @@ if not getgenv().Network then
             end
         end)
     end
-
     EnablePartControl()
 end
 
@@ -84,42 +83,33 @@ local humanoidRootPart, Attachment1 = setupPlayer()
 local function isValidPart(v)
     if not v:IsA("BasePart") then return false end
     if v.Anchored then return false end
-    if v.Parent:FindFirstChildOfClass("Humanoid") then return false end
-    if v.Parent:FindFirstChild("Head") then return false end
+    if v.Parent and v.Parent:FindFirstChildOfClass("Humanoid") then return false end
     if v.Name == "Handle" then return false end
-    if v:IsDescendantOf(LocalPlayer.Character) then return false end
+    if LocalPlayer.Character and v:IsDescendantOf(LocalPlayer.Character) then return false end
     return true
 end
 
 local function ForcePart(v)
     if not isValidPart(v) then return end
+    if v:GetAttribute("BlackHoleControlled") then return end -- already controlled
 
     -- Clean old forces
     for _, x in ipairs(v:GetChildren()) do
-        if x:IsA("BodyAngularVelocity")
-            or x:IsA("BodyForce")
-            or x:IsA("BodyGyro")
-            or x:IsA("BodyPosition")
-            or x:IsA("BodyThrust")
-            or x:IsA("BodyVelocity")
-            or x:IsA("RocketPropulsion")
-            or x:IsA("Torque")
-            or x:IsA("AlignPosition")
+        if x:IsA("BodyAngularVelocity") or x:IsA("BodyForce") or x:IsA("BodyGyro")
+            or x:IsA("BodyPosition") or x:IsA("BodyThrust") or x:IsA("BodyVelocity")
+            or x:IsA("RocketPropulsion") or x:IsA("Torque") or x:IsA("AlignPosition")
             or x:IsA("Attachment") then
             x:Destroy()
         end
     end
 
-    -- Make it untouchable by other players
     v.CanCollide = false
     v.CanTouch = false
     v.CanQuery = false
     v.CustomPhysicalProperties = PhysicalProperties.new(0.01, 0, 0, 0, 0)
 
-    -- Claim network ownership
     Network.RetainPart(v)
 
-    -- Create control forces
     local Attachment2 = Instance.new("Attachment")
     Attachment2.Parent = v
 
@@ -131,12 +121,11 @@ local function ForcePart(v)
     local AlignPosition = Instance.new("AlignPosition")
     AlignPosition.Mode = Enum.PositionAlignmentMode.OneAttachment
     AlignPosition.MaxForce = 1e9
-    AlignPosition.MaxVelocity = 1e4
-    AlignPosition.Responsiveness = 200
+    AlignPosition.MaxVelocity = 8000
+    AlignPosition.Responsiveness = 180
     AlignPosition.Attachment0 = Attachment2
     AlignPosition.Parent = v
 
-    -- Store reference so we can update target later
     v:SetAttribute("BlackHoleControlled", true)
 end
 
@@ -168,13 +157,10 @@ local function updateAttachmentPosition()
         Attachment1.WorldCFrame = humanoidRootPart.CFrame * CFrame.new(offsetX, 0, offsetZ)
     else
         local targetPos = getCursorWorldPosition()
-
-        -- Prevent going into the void
         if targetPos.Y < -20 then
             targetPos = Vector3.new(targetPos.X, -20, targetPos.Z)
         end
 
-        -- Keep parts away from camera
         local camPos = Camera.CFrame.Position
         local dir = targetPos - camPos
         if dir.Magnitude < 25 then
@@ -184,14 +170,22 @@ local function updateAttachmentPosition()
         Attachment1.WorldCFrame = CFrame.new(targetPos)
     end
 
-    -- Update all controlled parts' AlignPosition target
+    -- Update only controlled parts
     for _, part in ipairs(Network.BaseParts) do
         if part and part.Parent and part:GetAttribute("BlackHoleControlled") then
             local align = part:FindFirstChildOfClass("AlignPosition")
-            if align and align.Attachment0 then
+            if align then
                 align.Position = Attachment1.WorldPosition
             end
         end
+    end
+end
+
+local function forceTargetFolder()
+    if not TARGET_FOLDER or not TARGET_FOLDER.Parent then return end
+
+    for _, v in ipairs(TARGET_FOLDER:GetDescendants()) do
+        ForcePart(v)
     end
 end
 
@@ -199,26 +193,18 @@ local function toggleBlackHole()
     blackHoleActive = not blackHoleActive
 
     if blackHoleActive then
-        -- Force existing parts
-        for _, v in ipairs(Workspace:GetDescendants()) do
-            ForcePart(v)
-        end
+        forceTargetFolder()
 
-        if descendantConnection then
-            descendantConnection:Disconnect()
-        end
-        descendantConnection = Workspace.DescendantAdded:Connect(function(v)
+        if descendantConnection then descendantConnection:Disconnect() end
+        descendantConnection = TARGET_FOLDER.DescendantAdded:Connect(function(v)
             if blackHoleActive then
                 task.defer(ForcePart, v)
             end
         end)
 
-        if updateConnection then
-            updateConnection:Disconnect()
-        end
+        if updateConnection then updateConnection:Disconnect() end
         updateConnection = RunService.RenderStepped:Connect(updateAttachmentPosition)
     else
-        -- Disable
         if descendantConnection then
             descendantConnection:Disconnect()
             descendantConnection = nil
@@ -228,7 +214,6 @@ local function toggleBlackHole()
             updateConnection = nil
         end
 
-        -- Clean up forces
         for _, part in ipairs(Network.BaseParts) do
             if part and part.Parent then
                 for _, obj in ipairs(part:GetChildren()) do
@@ -249,13 +234,13 @@ LocalPlayer.CharacterAdded:Connect(function()
     humanoidRootPart, Attachment1 = setupPlayer()
     if blackHoleActive then
         blackHoleActive = false
-        toggleBlackHole() -- restart cleanly
+        toggleBlackHole()
     end
 end)
 
 -- UI
 local library = loadstring(game:HttpGet("https://raw.githubusercontent.com/DeveloperScripter/i-don-t-know/refs/heads/main/98"))()
-local window = library:Window("BlackHole Ring")
+local window = library:Window("BlackHole - SlabRegen")
 
 window:Slider("Radius Blackhole", 1, 150, 10, function(Value)
     radius = Value
