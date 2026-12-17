@@ -6,14 +6,15 @@ local Workspace = game:GetService("Workspace")
 local Camera = Workspace.CurrentCamera
 
 local angle = 1
-local radius = 10
-local angleSpeed = 2
+local radius = 12
+local angleSpeed = 3
 local blackHoleActive = false
 local currentMode = "Ring"
 
-local TARGET_FOLDER = Workspace:WaitForChild("Region_Mountainside"):WaitForChild("SlabRegen")
+-- Target only Volcano Boulders
+local TARGET = Workspace:WaitForChild("Region_Volcano"):WaitForChild("PartSpawner")
 
--- Network
+-- Network ownership
 if not getgenv().Network then
 	getgenv().Network = {
 		BaseParts = {},
@@ -29,6 +30,7 @@ if not getgenv().Network then
 			part.CanCollide = false
 			part.CanTouch = false
 			part.CanQuery = false
+			part.Massless = true
 		end
 	end
 
@@ -52,86 +54,81 @@ end
 
 local function setupPlayer()
 	local character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-	local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
+	local root = character:WaitForChild("HumanoidRootPart")
 
-	local Folder = Workspace:FindFirstChild("BlackHoleFolder") or Instance.new("Folder")
-	Folder.Name = "BlackHoleFolder"
-	Folder.Parent = Workspace
+	local folder = Workspace:FindFirstChild("BlackHoleFolder") or Instance.new("Folder")
+	folder.Name = "BlackHoleFolder"
+	folder.Parent = Workspace
 
-	local Part = Folder:FindFirstChild("BlackHoleCenter") or Instance.new("Part")
-	Part.Name = "BlackHoleCenter"
-	Part.Anchored = true
-	Part.CanCollide = false
-	Part.Transparency = 1
-	Part.Size = Vector3.new(1, 1, 1)
-	Part.Parent = Folder
+	local center = folder:FindFirstChild("BlackHoleCenter") or Instance.new("Part")
+	center.Name = "BlackHoleCenter"
+	center.Anchored = true
+	center.CanCollide = false
+	center.Transparency = 1
+	center.Size = Vector3.new(1, 1, 1)
+	center.Parent = folder
 
-	local Attachment1 = Part:FindFirstChild("CenterAttachment") or Instance.new("Attachment")
-	Attachment1.Name = "CenterAttachment"
-	Attachment1.Parent = Part
+	local att = center:FindFirstChild("CenterAttachment") or Instance.new("Attachment")
+	att.Name = "CenterAttachment"
+	att.Parent = center
 
-	return humanoidRootPart, Attachment1, Part
+	return root, att
 end
 
-local humanoidRootPart, Attachment1, CenterPart = setupPlayer()
+local humanoidRootPart, Attachment1 = setupPlayer()
 
-local function isValidPart(v)
-	if not v:IsA("BasePart") then return false end
-	if v.Anchored then return false end
-	if v.Name == "Handle" or v.Name == "Ground" then return false end
-	if LocalPlayer.Character and v:IsDescendantOf(LocalPlayer.Character) then return false end
-	if v.Parent and v.Parent:FindFirstChildOfClass("Humanoid") then return false end
-	return true
-end
-
-local function ForcePart(v)
-	if not isValidPart(v) then return end
-
-	-- Remove welds & old forces
-	for _, x in ipairs(v:GetChildren()) do
-		if x:IsA("Weld") or x:IsA("WeldConstraint") or x:IsA("ManualWeld")
-			or x:IsA("BodyAngularVelocity") or x:IsA("BodyForce") or x:IsA("BodyGyro")
-			or x:IsA("BodyPosition") or x:IsA("BodyThrust") or x:IsA("BodyVelocity")
-			or x:IsA("RocketPropulsion") or x:IsA("Torque") or x:IsA("AlignPosition")
-			or x:IsA("AlignOrientation") or x:IsA("Attachment") then
-			x:Destroy()
-		end
-	end
-
-	-- Also destroy welds that might be outside the part but connecting it
-	for _, obj in ipairs(v:GetDescendants()) do
-		if obj:IsA("Weld") or obj:IsA("WeldConstraint") then
+local function cleanPart(v)
+	for _, obj in ipairs(v:GetChildren()) do
+		if obj:IsA("Weld") or obj:IsA("WeldConstraint") or obj:IsA("ManualWeld")
+			or obj:IsA("BodyAngularVelocity") or obj:IsA("BodyForce") or obj:IsA("BodyGyro")
+			or obj:IsA("BodyPosition") or obj:IsA("BodyThrust") or obj:IsA("BodyVelocity")
+			or obj:IsA("RocketPropulsion") or obj:IsA("Torque") or obj:IsA("AlignPosition")
+			or obj:IsA("AlignOrientation") or obj:IsA("Attachment") then
 			obj:Destroy()
 		end
 	end
+end
+
+local function ForcePart(v)
+	if not v:IsA("BasePart") then return end
+	if v.Anchored then return end
+	if v.Name == "Handle" then return end
+	if LocalPlayer.Character and v:IsDescendantOf(LocalPlayer.Character) then return end
+
+	-- Only control VolcanoBoulder parts
+	if not (v.Name:find("VolcanoBoulder") or v.Parent and v.Parent.Name:find("VolcanoBoulder")) then
+		return
+	end
+
+	cleanPart(v)
 
 	v.Anchored = false
 	v.CanCollide = false
 	v.CanTouch = false
 	v.CanQuery = false
-	v.CustomPhysicalProperties = PhysicalProperties.new(0.0001, 0, 0, 0, 0)
 	v.Massless = true
+	v.CustomPhysicalProperties = PhysicalProperties.new(0.0001, 0, 0, 0, 0)
 
 	Network.RetainPart(v)
 
-	local att = Instance.new("Attachment")
-	att.Name = "BlackHoleAtt"
-	att.Parent = v
+	local att0 = Instance.new("Attachment")
+	att0.Name = "BH_Att"
+	att0.Parent = v
 
 	local align = Instance.new("AlignPosition")
-	align.Name = "BlackHoleAlign"
+	align.Name = "BH_Align"
 	align.Mode = Enum.PositionAlignmentMode.TwoAttachment
 	align.MaxForce = 1e9
 	align.MaxVelocity = 1e5
-	align.Responsiveness = 200
-	align.Attachment0 = att
+	align.Responsiveness = 250
+	align.Attachment0 = att0
 	align.Attachment1 = Attachment1
 	align.Parent = v
 
 	local torque = Instance.new("Torque")
-	torque.Name = "BlackHoleTorque"
-	torque.Torque = Vector3.new(9e9, 9e9, 9e9)
-	torque.Attachment0 = att
+	torque.Name = "BH_Torque"
+	torque.Torque = Vector3.new(1e10, 1e10, 1e10)
+	torque.Attachment0 = att0
 	torque.Parent = v
 
 	v:SetAttribute("BlackHoleControlled", true)
@@ -148,10 +145,7 @@ local function getCursorWorldPosition()
 	params.FilterDescendantsInstances = {LocalPlayer.Character}
 
 	local result = Workspace:Raycast(ray.Origin, ray.Direction * 1000, params)
-	if result then
-		return result.Position
-	end
-	return ray.Origin + ray.Direction * 80
+	return result and result.Position or (ray.Origin + ray.Direction * 80)
 end
 
 local function updateAttachmentPosition()
@@ -159,25 +153,20 @@ local function updateAttachmentPosition()
 
 	if currentMode == "Ring" then
 		angle = angle + math.rad(angleSpeed)
-		local offset = CFrame.new(math.cos(angle) * radius, 0, math.sin(angle) * radius)
-		Attachment1.WorldCFrame = humanoidRootPart.CFrame * offset
+		Attachment1.WorldCFrame = humanoidRootPart.CFrame * CFrame.new(math.cos(angle) * radius, 0, math.sin(angle) * radius)
 	else
 		local pos = getCursorWorldPosition()
-		if pos.Y < -10 then
-			pos = Vector3.new(pos.X, -10, pos.Z)
-		end
+		if pos.Y < -10 then pos = Vector3.new(pos.X, -10, pos.Z) end
 		local camPos = Camera.CFrame.Position
 		local dir = pos - camPos
-		if dir.Magnitude < 20 then
-			pos = camPos + dir.Unit * 20
-		end
+		if dir.Magnitude < 20 then pos = camPos + dir.Unit * 20 end
 		Attachment1.WorldCFrame = CFrame.new(pos)
 	end
 end
 
-local function forceTargetFolder()
-	if not TARGET_FOLDER then return end
-	for _, v in ipairs(TARGET_FOLDER:GetDescendants()) do
+local function forceAllBoulders()
+	if not TARGET then return end
+	for _, v in ipairs(TARGET:GetDescendants()) do
 		ForcePart(v)
 	end
 end
@@ -186,10 +175,10 @@ local function toggleBlackHole()
 	blackHoleActive = not blackHoleActive
 
 	if blackHoleActive then
-		forceTargetFolder()
+		forceAllBoulders()
 
 		if descendantConnection then descendantConnection:Disconnect() end
-		descendantConnection = TARGET_FOLDER.DescendantAdded:Connect(function(v)
+		descendantConnection = TARGET.DescendantAdded:Connect(function(v)
 			if blackHoleActive then
 				task.defer(ForcePart, v)
 			end
@@ -210,7 +199,7 @@ local function toggleBlackHole()
 		for _, part in ipairs(Network.BaseParts) do
 			if part and part.Parent then
 				for _, obj in ipairs(part:GetChildren()) do
-					if obj.Name == "BlackHoleAlign" or obj.Name == "BlackHoleTorque" or obj.Name == "BlackHoleAtt" then
+					if obj.Name == "BH_Align" or obj.Name == "BH_Torque" or obj.Name == "BH_Att" then
 						obj:Destroy()
 					end
 				end
@@ -224,7 +213,7 @@ local function toggleBlackHole()
 end
 
 LocalPlayer.CharacterAdded:Connect(function()
-	humanoidRootPart, Attachment1, CenterPart = setupPlayer()
+	humanoidRootPart, Attachment1 = setupPlayer()
 	if blackHoleActive then
 		blackHoleActive = false
 		toggleBlackHole()
@@ -233,10 +222,10 @@ end)
 
 -- UI
 local library = loadstring(game:HttpGet("https://raw.githubusercontent.com/DeveloperScripter/i-don-t-know/refs/heads/main/98"))()
-local window = library:Window("BlackHole - SlabRegen")
+local window = library:Window("BlackHole - VolcanoBoulder")
 
-window:Slider("Radius Blackhole", 1, 150, 10, function(v) radius = v end)
-window:Slider("Spin Speed", 1, 50, 2, function(v) angleSpeed = v end)
+window:Slider("Radius", 1, 150, 12, function(v) radius = v end)
+window:Slider("Spin Speed", 1, 50, 3, function(v) angleSpeed = v end)
 
 window:Button("Ring Mode", function() currentMode = "Ring" end)
 window:Button("Cursor Mode", function() currentMode = "Cursor" end)
